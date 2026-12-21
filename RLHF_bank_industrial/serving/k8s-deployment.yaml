@@ -1,0 +1,143 @@
+# 推理侧部署：vLLM 模型服务 + 网关。
+# vLLM 以张量并行 4 卡一组运行，网关多副本并通过 HPA 按负载扩缩容。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bank-llm-vllm
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+  selector:
+    matchLabels: { app: bank-llm-vllm }
+  template:
+    metadata:
+      labels: { app: bank-llm-vllm }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: vllm
+          image: registry.internal/bank/vllm-openai:v0.8.5
+          args:
+            - --model
+            - /models/bank_sft_merged
+            - --served-model-name
+            - bank-cs
+            - --tensor-parallel-size
+            - "4"
+            - --max-model-len
+            - "4096"
+            - --gpu-memory-utilization
+            - "0.90"
+            - --enable-lora
+            - --lora-modules
+            - bank-grpo=/models/bank_grpo_lora
+          ports: [{ containerPort: 8001 }]
+          resources:
+            limits: { nvidia.com/gpu: 4 }
+            requests: { nvidia.com/gpu: 4 }
+          volumeMounts: [{ name: models, mountPath: /models, readOnly: true }]
+          # 32B 权重加载需要几分钟，期间靠启动探针兜住，不会因为就绪探针没通过而被重启
+          startupProbe:
+            httpGet: { path: /health, port: 8001 }
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: 8001 }
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: { path: /health, port: 8001 }
+            periodSeconds: 30
+      volumes:
+        - name: models
+          persistentVolumeClaim: { claimName: model-weights }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bank-llm-vllm
+spec:
+  selector: { app: bank-llm-vllm }
+  ports: [{ port: 8001, targetPort: 8001 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bank-rlhf-gateway
+spec:
+  replicas: 3
+  strategy:
+    type: RollingUpdate
+  selector:
+    matchLabels: { app: bank-rlhf-gateway }
+  template:
+    metadata:
+      labels: { app: bank-rlhf-gateway }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        fsGroup: 10000
+      containers:
+        - name: gateway
+          image: registry.internal/bank/rlhf-gateway:v1.0.0
+          ports: [{ containerPort: 8000 }]
+          env:
+            - name: VLLM_SERVER_HOST
+              value: bank-llm-vllm
+            # 多副本部署必须用 Redis 共享限流计数，内存计数只在单进程内生效
+            - name: RATE_LIMIT_BACKEND
+              value: redis
+            - name: REDIS_URL
+              value: redis://redis:6379/0
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability:4317
+            - name: RLHF_API_KEYS
+              valueFrom:
+                secretKeyRef: { name: bank-rlhf-api-keys, key: keys }
+          readinessProbe:
+            httpGet: { path: /health, port: 8000 }
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 500m, memory: 512Mi }
+            limits: { cpu: "2", memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities: { drop: ["ALL"] }
+          # 审计日志写到 /app/logs/audit.jsonl；根文件系统只读，必须挂可写卷
+          volumeMounts:
+            - { name: logs, mountPath: /app/logs }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: logs
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bank-rlhf-gateway
+spec:
+  selector: { app: bank-rlhf-gateway }
+  ports: [{ port: 8000, targetPort: 8000 }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: bank-rlhf-gateway
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: bank-rlhf-gateway }
+  minReplicas: 3
+  maxReplicas: 12
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 60 }

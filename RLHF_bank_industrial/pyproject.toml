@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bank-rlhf"
+version = "1.0.0"
+requires-python = ">=3.10"
+# 具体版本见 requirements.txt
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+[tool.setuptools]
+py-modules = [
+    "config", "model_utils", "model_registry", "observability", "reward_shaping",
+    "prepare_data", "merge_lora", "sft_train", "reward_model_train", "ppo_train",
+    "grpo_train", "evaluate", "compare_experiments",
+]
+packages = ["guardrails", "evaluation", "monitoring", "data_pipeline"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

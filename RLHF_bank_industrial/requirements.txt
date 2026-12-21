@@ -1,0 +1,32 @@
+# 版本基线。在目标镜像内安装后用 pip freeze > requirements.lock.txt 固化。
+# 不要用 >= ：上游一个 breaking change 就会让整套训练跑不起来。
+# 注意：vllm 0.8.5 要求 opentelemetry-sdk>=1.26.0,<1.27.0，这里必须跟着它钉版本，
+# 否则 pip 无法解析依赖（opentelemetry-* 三个包版本保持一致）。
+torch==2.6.0
+transformers==4.51.3
+datasets==3.5.0
+peft==0.15.1
+accelerate==1.6.0
+deepspeed==0.16.5
+trl==0.18.0
+vllm==0.8.5
+# flash-attn 需要按 CUDA 环境编译，放在 Dockerfile 里用 --no-build-isolation 单独安装
+sentencepiece==0.2.0
+hf-transfer==0.1.9
+wandb==0.19.8
+scipy==1.15.2
+numpy==1.26.4
+pydantic==2.10.6
+pydantic-settings==2.7.1
+fastapi==0.115.11
+uvicorn==0.34.0
+httpx==0.28.1
+openai==1.66.3
+structlog==25.1.0
+opentelemetry-api==1.26.0
+opentelemetry-sdk==1.26.0
+opentelemetry-exporter-otlp==1.26.0
+prometheus-client==0.21.1
+mlflow==2.20.2
+pytest==8.3.5
+ruff==0.9.10

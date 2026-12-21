@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.10" }
+      - run: pip install ruff==0.9.10
+      - run: ruff check .
+
+  unit-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.10" }
+      # CPU 单测覆盖：数据管线 / 留出集隔离 / 统计检验 / 护栏 / 网关流式与鉴权限流
+      - run: pip install -r requirements-test.txt
+      - run: pytest tests/ -q
+
+  # 冒烟测试需要 GPU，放在自建 runner 上。用 0.6B 小模型和几十条合成数据把整条链路走一遍，
+  # 只验证流程，不验证效果。奖励模型走本地加载（ALLOW_LOCAL_RM=1）仅限这种小模型场景。
+  smoke-test:
+    needs: [lint, unit-test]
+    runs-on: [self-hosted, gpu]
+    env:
+      BASE_MODEL: Qwen/Qwen3-0.6B
+      SFT_EPOCHS: "1"
+      EVALSET_SIZE: "32"
+      NUM_MACHINES: "1"
+      NPROC_PER_NODE: "1"
+      VLLM_MODE: colocate
+      USE_WANDB: "0"
+      ALLOW_LOCAL_RM: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -r requirements.txt
+      - run: python scripts/make_smoke_data.py
+      - run: python data_pipeline/build_dataset.py
+      - run: python prepare_data.py
+      - run: python evaluation/build_evalset.py
+      - run: bash scripts/launch_multinode.sh sft_train.py
+      - run: python merge_lora.py
+      - run: bash scripts/launch_multinode.sh reward_model_train.py
+      - run: bash scripts/launch_multinode.sh grpo_train.py --output-dir outputs/smoke
+      - run: python evaluate.py
+      - run: python scripts/build_smoke_report.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-report
+          path: |
+            logs/smoke_report.md
+            logs/eval_report.json
+            logs/rm_eval_report.json

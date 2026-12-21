@@ -1,0 +1,7 @@
+# 版本基线，安装后用 pip freeze 固化。
+torch==2.5.1
+stable-baselines3==2.4.1
+gymnasium==1.0.0
+numpy==1.26.4
+matplotlib==3.9.2
+pyyaml==6.0.2

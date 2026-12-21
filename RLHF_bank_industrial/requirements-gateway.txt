@@ -1,0 +1,14 @@
+# 网关镜像依赖：只含推理网关需要的包，不装 torch / transformers（省掉约 2GB）。
+# 内容审核模型（MODERATION_MODE != off）需要的 transformers 不在这个镜像里：
+# 未安装时 Moderator 会自动降级为只跑规则层，不会阻塞服务。
+fastapi==0.115.11
+uvicorn==0.34.0
+httpx==0.28.1
+pydantic==2.10.6
+pydantic-settings==2.7.1
+structlog==25.1.0
+opentelemetry-api==1.26.0
+opentelemetry-sdk==1.26.0
+opentelemetry-exporter-otlp==1.26.0
+prometheus-client==0.21.1
+redis==5.2.1
